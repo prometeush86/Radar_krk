@@ -55,23 +55,27 @@ def pobierz_zdjecie(hex_code):
 
 
 r = requests.get(URL, timeout=15).json()
+wszystkie = r.get("ac", [])
+print(f"Znaleziono samolotów w promieniu 100 NM: {len(wszystkie)}")
 
-for ac in r.get("ac", []):
+for ac in wszystkie:
     typ = str(ac.get("t", "Brak")).upper()
     alt_ft = ac.get("alt_baro")
     baro_rate = ac.get("baro_rate", 0)
     lat = ac.get("lat")
     lon = ac.get("lon")
+    callsign = ac.get("flight", "Brak").strip() or "Brak"
 
     if not (isinstance(alt_ft, int) and alt_ft < 20000 and baro_rate < -100):
         continue
     if lat is None or lon is None:
         continue
 
-    callsign = ac.get("flight", "Brak").strip() or "Brak"
     origin, dest = pobierz_trase(callsign)
+    print(f"Zniża: {callsign} ({typ}) | {alt_ft} ft | {baro_rate} ft/min | Cel: {dest}")
 
     if dest is not None and dest != "EPKK":
+        print(f"  -> Pomijam, bo cel to {dest}")
         continue
 
     dist_epkk = odleglosc_km(EPKK_LAT, EPKK_LON, lat, lon)
@@ -97,7 +101,7 @@ for ac in r.get("ac", []):
 
     photo_url = pobierz_zdjecie(hex_code)
     if photo_url:
-        requests.post(
+        res = requests.post(
             f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
             data={
                 "chat_id": CHAT_ID,
@@ -108,7 +112,7 @@ for ac in r.get("ac", []):
             timeout=10,
         )
     else:
-        requests.post(
+        res = requests.post(
             f"https://api.telegram.org/bot{TOKEN}/sendMessage",
             data={
                 "chat_id": CHAT_ID,
@@ -118,3 +122,4 @@ for ac in r.get("ac", []):
             },
             timeout=10,
         )
+    print(f"  -> Wysłano na Telegram, status: {res.status_code}")
