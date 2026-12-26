@@ -45,6 +45,11 @@ def get_destination(callsign):
 
 
 def get_photo(hex_code, reg=None):
+    # 1. Próbujemy planespotters.net udając zwykłą przeglądarkę
+    browser_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+    }
     urls = []
     if hex_code:
         urls.append(f"https://api.planespotters.net/pub/photos/hex/{hex_code}")
@@ -53,7 +58,7 @@ def get_photo(hex_code, reg=None):
 
     for url in urls:
         try:
-            r = requests.get(url, headers=HEADERS, timeout=5)
+            r = requests.get(url, headers=browser_headers, timeout=5)
             if r.status_code == 200:
                 photos = r.json().get("photos", [])
                 if photos:
@@ -65,6 +70,19 @@ def get_photo(hex_code, reg=None):
                 print(f"   [Foto] HTTP {r.status_code} dla {url}")
         except Exception as e:
             print(f"   [Foto] Błąd dla {url}: {e}")
+
+    # 2. Zapasowe źródło: airport-data.com (działa bez blokad z GitHuba)
+    if hex_code:
+        try:
+            fallback_url = f"https://airport-data.com/api/ac_thumb.json?m={hex_code}&n=1"
+            r = requests.get(fallback_url, headers=browser_headers, timeout=5)
+            if r.status_code == 200:
+                data = r.json().get("data", [])
+                if data and data[0].get("image"):
+                    return data[0]["image"]
+        except Exception as e:
+            print(f"   [Foto zapasowe] Błąd: {e}")
+
     return None
 
 
