@@ -14,6 +14,59 @@ MIN_DESCENT_RATE = -100  # baro_rate < -100 ft/min
 
 HEADERS = {"User-Agent": "RadarEPKK/1.0"}
 
+# Wykluczone typy (CASA, Bryza)
+EXCLUDED_TYPES = {"C295", "M28"}
+
+# Dozwolone typy: wojskowe, tankowce, AWACS/zwiad, duże/nietypowe cargo i cywilne + Dreamlinery
+TARGET_TYPES = {
+    # Ciężkie i średnie wojskowe / transportowe
+    "C17",    # C-17 Globemaster III
+    "A400",   # Airbus A400M Atlas
+    "C130",   # C-130 Hercules
+    "C30J",   # C-130J Super Hercules
+    "L100",   # L-100 (cywilny/cargo Hercules)
+    "C27J",   # C-27J Spartan
+    "C5M",    # C-5M Super Galaxy
+    "C2",     # Kawasaki C-2
+    "IL76",   # Ił-76
+
+    # AWACS / wczesne ostrzeganie / zwiad
+    "E3TF",   # E-3A/F AWACS
+    "E3CF",   # E-3CF AWACS
+    "E737",   # E-7 Wedgetail
+    "R135",   # RC-135 Rivet Joint
+    "E8",     # E-8 JSTARS
+    "P8",     # P-8 Poseidon
+
+    # Cysterny (tankowce)
+    "K35R",   # KC-135 Stratotanker
+    "KC46",   # KC-46 Pegasus
+    "KC10",   # KC-10 Extender
+    "IL78",   # Ił-78
+
+    # Antonovy
+    "A124",   # An-124 Rusłan
+    "AN12",   # An-12
+    "AN26",   # An-26
+    "AN32",   # An-32
+    "AN72",   # An-72
+
+    # Boeing 747 (wszystkie wersje)
+    "B742", "B743", "B744", "B748", "B74F", "B74S", "BLCF",
+
+    # Dreamlinery
+    "B788", "B789", "B78X",
+
+    # Inne duże / nietypowe cywilne i cargo
+    "A388",   # Airbus A380
+    "A342", "A343", "A346",  # Airbus A340
+    "A3ST", "A337",          # Airbus Beluga / BelugaXL
+    "B772", "B77W", "B77L",  # Boeing 777
+    "B763", "B764",          # Boeing 767
+    "MD11",                  # McDonnell Douglas MD-11
+    "A310",                  # Airbus A310
+}
+
 
 def haversine_km(lat1, lon1, lat2, lon2):
     R = 6371.0
@@ -45,18 +98,19 @@ def get_destination(callsign):
 
 
 def get_photo(hex_code, reg=None):
-    # 1. Próbujemy planespotters.net udając zwykłą przeglądarkę
     browser_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept": "application/json",
     }
-    urls = []
-    if hex_code:
-        urls.append(f"https://api.planespotters.net/pub/photos/hex/{hex_code}")
-    if reg:
-        urls.append(f"https://api.planespotters.net/pub/photos/reg/{reg}")
 
-    for url in urls:
+    # 1. planespotters.net (hex -> reg)
+    ps_urls = []
+    if hex_code:
+        ps_urls.append(f"https://api.planespotters.net/pub/photos/hex/{hex_code}")
+    if reg:
+        ps_urls.append(f"https://api.planespotters.net/pub/photos/reg/{reg}")
+
+    for url in ps_urls:
         try:
             r = requests.get(url, headers=browser_headers, timeout=5)
             if r.status_code == 200:
@@ -67,21 +121,26 @@ def get_photo(hex_code, reg=None):
                         or photos[0].get("thumbnail", {}).get("src")
                     )
             else:
-                print(f"   [Foto] HTTP {r.status_code} dla {url}")
+                print(f"   [Foto PS] HTTP {r.status_code} dla {url}")
         except Exception as e:
-            print(f"   [Foto] Błąd dla {url}: {e}")
+            print(f"   [Foto PS] Błąd dla {url}: {e}")
 
-    # 2. Zapasowe źródło: airport-data.com (działa bez blokad z GitHuba)
+    # 2. airport-data.com (hex -> reg)
+    ad_urls = []
     if hex_code:
+        ad_urls.append(f"https://airport-data.com/api/ac_thumb.json?m={hex_code}&n=1")
+    if reg:
+        ad_urls.append(f"https://airport-data.com/api/ac_thumb.json?r={reg}&n=1")
+
+    for url in ad_urls:
         try:
-            fallback_url = f"https://airport-data.com/api/ac_thumb.json?m={hex_code}&n=1"
-            r = requests.get(fallback_url, headers=browser_headers, timeout=5)
+            r = requests.get(url, headers=browser_headers, timeout=5)
             if r.status_code == 200:
                 data = r.json().get("data", [])
                 if data and data[0].get("image"):
                     return data[0]["image"]
         except Exception as e:
-            print(f"   [Foto zapasowe] Błąd: {e}")
+            print(f"   [Foto AD] Błąd dla {url}: {e}")
 
     return None
 
@@ -132,8 +191,13 @@ def main():
     print(f"Znaleziono samolotów w promieniu {RADIUS_NM} NM: {len(aircraft_list)}")
 
     for ac in aircraft_list:
+        ac_type = (ac.get("t") or "").upper()
         alt = ac.get("alt_baro")
         baro_rate = ac.get("baro_rate")
+
+        # Pomijamy wykluczone (CASA, Bryza) i wszystko spoza listy docelowej
+        if ac_type in EXCLUDED_TYPES or ac_type not in TARGET_TYPES:
+            continue
 
         if not isinstance(alt, (int, float)) or not isinstance(baro_rate, (int, float)):
             continue
@@ -141,7 +205,6 @@ def main():
             continue
 
         callsign = (ac.get("flight") or "").strip()
-        ac_type = ac.get("t", "???")
         reg = ac.get("r", "")
         hex_code = ac.get("hex", "")
         lat = ac.get("lat")
@@ -150,11 +213,12 @@ def main():
 
         dest = get_destination(callsign)
         print(
-            f"Zniża: {callsign or hex_code} ({ac_type}) | {alt} ft | {baro_rate} ft/min | Cel: {dest}"
+            f"TRAFIENIE: {callsign or hex_code} ({ac_type}) | {alt} ft | {baro_rate} ft/min | Cel: {dest}"
         )
 
-        # Wysyłamy jeśli leci do EPKK albo cel jest nieznany
-        if dest not in ("EPKK", "UNKNOWN"):
+        # Dla samolotów z listy nie odrzucamy UNKNOWN (wojskowe często nie mają trasy).
+        # Odrzucamy tylko jeśli mamy 100% pewności, że leci na inne konkretne lotnisko niż EPKK.
+        if dest not in ("EPKK", "UNKNOWN", "BRAK"):
             print(f"   -> Pomijam, bo cel to {dest}")
             continue
 
@@ -167,8 +231,8 @@ def main():
         photo_url = get_photo(hex_code, reg)
 
         caption = (
-            f"<b>Zniżanie na Kraków (EPKK)</b>\n"
-            f"<b>Lot:</b> {callsign or 'Brak'} ({ac_type})\n"
+            f"<b>ALERT EPKK: {ac_type}</b>\n"
+            f"<b>Lot:</b> {callsign or 'Brak'}\n"
             f"<b>Reg:</b> {reg or 'Brak'}\n"
             f"<b>Wysokość:</b> {alt} ft | <b>Zniżanie:</b> {baro_rate} ft/min\n"
             f"<b>Prędkość:</b> {gs} kt | <b>Dystans:</b> {dist_km}\n"
